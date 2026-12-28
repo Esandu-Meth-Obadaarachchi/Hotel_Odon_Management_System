@@ -1,0 +1,90 @@
+package com.example.odon_booking
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
+
+/**
+ * Shares the list with the server so the web app can show and clear it. Works
+ * with the app closed, using a device key that can only reach /receipts/sync.
+ *
+ * The alarm never depends on this: with no internet, or a server without the
+ * route, everything still works on this phone.
+ */
+object ReceiptSync {
+    private const val TAG = "ReceiptSync"
+    private const val RINGING_MS = 15_000L // so a clear on the web stops the ringing soon
+    private const val QUIET_MS = 60_000L
+
+    private val worker = Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
+
+    private fun prefs(context: Context) = context.getSharedPreferences("receipt_link", Context.MODE_PRIVATE)
+
+    fun isLinked(context: Context) = prefs(context).getString("key", null) != null
+
+    fun link(context: Context, key: String, baseUrl: String) {
+        prefs(context).edit().putString("key", key).putString("baseUrl", baseUrl).apply()
+        now(context)
+    }
+
+    /** Syncs now, then keeps checking while anything is waiting. */
+    fun now(context: Context) {
+        val app = context.applicationContext
+        main.post {
+            main.removeCallbacksAndMessages(null)
+            worker.execute {
+                val store = ReceiptStore.get(app)
+                try {
+                    if (store.needsSync()) run(app, store)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Sync failed, will retry: ${e.javaClass.simpleName}")
+                }
+                if (isLinked(app) && store.needsSync()) {
+                    main.postDelayed({ now(app) }, if (store.shouldRing()) RINGING_MS else QUIET_MS)
+                }
+            }
+        }
+    }
+
+    private fun run(app: Context, store: ReceiptStore) {
+        val key = prefs(app).getString("key", null) ?: return
+        val baseUrl = prefs(app).getString("baseUrl", null) ?: return
+        val items = store.itemsToSync()
+        val connection = URL("$baseUrl/receipts/sync").openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 10_000
+            connection.readTimeout = 15_000
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            connection.setRequestProperty("x-device-key", key)
+            connection.outputStream.use {
+                it.write(JSONObject().put("items", items).toString().toByteArray())
+            }
+            when (val status = connection.responseCode) {
+                200 -> {
+                    val reply = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+                    val clearedHere = (0 until items.length()).map(items::getJSONObject)
+                        .filter { it.optBoolean("cleared") }.map { it.getString("id") }.toSet()
+                    if (store.applySync(clearedHere, strings(reply.getJSONArray("cleared")))) {
+                        ReceiptAlarm.sync(app)
+                    }
+                }
+                // No longer accepted: the app links again after the next sign-in.
+                401 -> prefs(app).edit().remove("key").apply()
+                else -> Log.w(TAG, "Server answered $status")
+            }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun strings(list: JSONArray) = (0 until list.length()).map(list::getString).toSet()
+}

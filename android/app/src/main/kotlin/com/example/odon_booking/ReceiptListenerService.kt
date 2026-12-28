@@ -27,6 +27,7 @@ class ReceiptListenerService : NotificationListenerService() {
             Log.w(TAG, "Could not read current notifications", e)
         }
         ReceiptAlarm.sync(this)
+        ReceiptSync.now(this)
     }
 
     override fun onListenerDisconnected() { connected = false }
@@ -81,7 +82,10 @@ class ReceiptListenerService : NotificationListenerService() {
                 }
             }
         }
-        if (alerted > 0) ReceiptAlarm.sync(this)
+        if (alerted > 0) {
+            ReceiptAlarm.sync(this)
+            ReceiptSync.now(this)
+        }
 
         if (DebugCapture.isOn()) {
             val rawMessages = JSONArray()

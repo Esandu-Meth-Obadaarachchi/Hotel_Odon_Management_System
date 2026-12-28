@@ -71,6 +71,49 @@ class ReceiptStore private constructor(context: Context) {
         save()
     }
 
+    /** Waiting items, plus cleared ones the server has not heard about. */
+    @Synchronized
+    fun itemsToSync(): JSONArray {
+        val out = JSONArray()
+        fun add(item: JSONObject, cleared: Boolean) {
+            out.put(
+                JSONObject().put("id", item.getString("id")).put("sender", item.getString("sender"))
+                    .put("type", item.getString("type")).put("time", item.getLong("time"))
+                    .put("cleared", cleared)
+            )
+        }
+        for (i in 0 until history.length()) {
+            val item = history.getJSONObject(i)
+            if (!item.optBoolean("clearSent")) add(item, true)
+        }
+        for (i in 0 until pending.length()) add(pending.getJSONObject(i), false)
+        return out
+    }
+
+    @Synchronized fun needsSync() = itemsToSync().length() > 0
+
+    /** Applies the server's reply. True when it cleared something here. */
+    @Synchronized
+    fun applySync(clearsSent: Set<String>, clearedElsewhere: Set<String>): Boolean {
+        for (i in 0 until history.length()) {
+            val item = history.getJSONObject(i)
+            if (item.getString("id") in clearsSent) item.put("clearSent", true)
+        }
+        val keep = JSONArray()
+        for (i in 0 until pending.length()) {
+            val item = pending.getJSONObject(i)
+            if (item.getString("id") in clearedElsewhere) {
+                history.put(item.put("clearedAt", System.currentTimeMillis()).put("clearSent", true))
+            } else {
+                keep.put(item)
+            }
+        }
+        val changed = keep.length() != pending.length()
+        pending = keep
+        if (changed || clearsSent.isNotEmpty()) save()
+        return changed
+    }
+
     /** Stops the ringing for everything waiting now. The items stay listed. */
     @Synchronized
     fun silence() = mark("silenced")

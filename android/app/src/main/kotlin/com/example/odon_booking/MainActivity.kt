@@ -80,6 +80,7 @@ class MainActivity : FlutterActivity() {
                         "batteryUnrestricted" to power.isIgnoringBatteryOptimizations(packageName),
                         "includePersonal" to store.includePersonal,
                         "capture" to DebugCapture.isOn(),
+                        "linked" to ReceiptSync.isLinked(this),
                         "ringing" to store.shouldRing(),
                         "pending" to store.pendingJson(),
                         "history" to store.historyJson(),
@@ -91,6 +92,12 @@ class MainActivity : FlutterActivity() {
             "clear" -> {
                 store.clear(call.argument<String>("id"))
                 ReceiptAlarm.sync(this)
+                ReceiptSync.now(this)
+                result.success(null)
+            }
+            "sync" -> { ReceiptSync.now(this); result.success(null) }
+            "link" -> {
+                ReceiptSync.link(this, call.argument<String>("key")!!, call.argument<String>("baseUrl")!!)
                 result.success(null)
             }
             "silence" -> { silence(); result.success(null) }
@@ -98,6 +105,7 @@ class MainActivity : FlutterActivity() {
                 val now = System.currentTimeMillis()
                 store.add("test-$now", "Test alert", ReceiptClassifier.PHOTO, now)
                 ReceiptAlarm.sync(this)
+                ReceiptSync.now(this)
                 result.success(null)
             }
             "setCapture" -> { DebugCapture.set(call.argument<Boolean>("on") == true); result.success(null) }
