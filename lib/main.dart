@@ -5,6 +5,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'core/theme/app_theme.dart';
 import 'features/auth/auth_gate.dart';
 import 'features/home/home_screen.dart';
+import 'features/receipts/receipts_screen.dart';
 import 'firebase_options.dart';
 
 // Add this global navigator key for image processing
@@ -38,4 +39,7 @@ Future<void> main() async {
     navigatorKey: navigatorKey, // Add this line for image processing
     home: signInEnabled ? const AuthGate() : HomeScreen(),
   ));
+
+  // Tapping the payment notification opens the list of payments to check.
+  listenForReceiptTaps(navigatorKey);
 }

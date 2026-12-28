@@ -318,6 +318,19 @@ The Generate Invoice screen has the same Kiri Pidu, Early Check-in and Late Chec
 
 `BookingFlagBadges` renders all three flag badges and is used on the view, full-day, past and upcoming booking cards.
 
+## Payments to Check (WhatsApp receipts)
+
+The hotel Android phone detects photos / documents in WhatsApp Business notifications; every signed-in device sees and clears the same list from the bell on the home bar.
+
+- **Detection** (Kotlin, `android/app/src/main/kotlin/`): `ReceiptListenerService` reads the notifications, `ReceiptClassifier` decides photo / document (rules provisional until checked against real messages). Works with the app closed.
+- **Alarm** (`ReceiptAlarm`): rings 30 s in every minute until silenced or cleared. Tapping the notification or Silence stops it; the item stays listed until cleared, and a new item rings again.
+- **Sharing** (`ReceiptSync` -> `POST /receipts/sync`): uses a device key, because no Firebase sign-in is at hand while the app is closed. The alarm never depends on it.
+- **Server** (`flutter_mongodb_backend/receipts.js`): `/receipts` routes always need a sign-in, whatever `AUTH_ENFORCE` says. Cleared items are deleted after 90 days. Web push keys are created once and kept in the database, so no env variables are needed.
+- **App** (`lib/features/receipts/`): `ReceiptCenter` is the one list behind the bell and the screen; it joins the phone's list with the server's. `receipt_debug_screen.dart` shows raw notifications (Android, memory only).
+- **Browser notifications**: `web/push/`. iPhone needs iOS 16.4+ and the site added to the Home Screen; it cannot ring like the Android alarm.
+- Only sender, type and time are stored. Never store or upload chat text.
+- Tests: `npm test` in `flutter_mongodb_backend/` (temporary in-memory MongoDB), `flutter test`, and `cd android && ./gradlew :app:testDebugUnitTest`.
+
 ## Audit Trail ("Added by" / "edited by")
 
 - The backend stamps `createdBy` / `createdByName` / `updatedBy` / `updatedByName` / `createdAt` / `updatedAt` from the verified Firebase ID token (`createStamp` / `updateStamp` in `flutter_mongodb_backend/auth.js`). No token means no name, so the booking card shows no audit line.
