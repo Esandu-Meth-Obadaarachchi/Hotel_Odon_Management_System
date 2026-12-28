@@ -318,6 +318,14 @@ The Generate Invoice screen has the same Kiri Pidu, Early Check-in and Late Chec
 
 `BookingFlagBadges` renders all three flag badges and is used on the view, full-day, past and upcoming booking cards.
 
+## Payments to Check (WhatsApp receipt alert, Android only)
+
+- `ReceiptListenerService` (Kotlin, `android/app/src/main/kotlin/`) reads WhatsApp Business notifications. `ReceiptClassifier` decides photo / document; its rules are provisional until checked against real messages.
+- `ReceiptAlarm` rings 30 s in every minute and keeps a notification up until every item is cleared in `lib/features/receipts/receipts_screen.dart`. It runs without Flutter, so it works with the app closed.
+- `ReceiptStore` keeps items on the phone only: sender, type, time. Never store or upload chat text.
+- `receipt_debug_screen.dart` shows raw notifications (memory only, 30 minute limit). Dart talks to Kotlin over the `odon/receipts` channel.
+- Native tests: `cd android && ./gradlew :app:testDebugUnitTest`.
+
 ## Audit Trail ("Added by" / "edited by")
 
 - The backend stamps `createdBy` / `createdByName` / `updatedBy` / `updatedByName` / `createdAt` / `updatedAt` from the verified Firebase ID token (`createStamp` / `updateStamp` in `flutter_mongodb_backend/auth.js`). No token means no name, so the booking card shows no audit line.
