@@ -71,6 +71,28 @@ class ReceiptStore private constructor(context: Context) {
         save()
     }
 
+    /** Stops the ringing for everything waiting now. The items stay listed. */
+    @Synchronized
+    fun silence() = mark("silenced")
+
+    /** The quiet notification was swiped away; the items stay listed. */
+    @Synchronized
+    fun hideNotification() = mark("hidden")
+
+    private fun mark(flag: String) {
+        for (i in 0 until pending.length()) pending.getJSONObject(i).put(flag, true)
+        save()
+    }
+
+    private fun anyWithout(flag: String): Boolean {
+        for (i in 0 until pending.length()) if (!pending.getJSONObject(i).optBoolean(flag)) return true
+        return false
+    }
+
+    /** True while an item has been neither silenced nor cleared. */
+    @Synchronized fun shouldRing() = anyWithout("silenced")
+    @Synchronized fun shouldShow() = anyWithout("hidden")
+
     @Synchronized fun pendingCount() = pending.length()
     @Synchronized fun latestPending(): JSONObject? = pending.optJSONObject(pending.length() - 1)
     @Synchronized fun pendingJson() = pending.toString()

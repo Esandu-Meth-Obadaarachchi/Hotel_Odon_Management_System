@@ -1,6 +1,5 @@
 package com.example.odon_booking
 
-import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -20,8 +19,9 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 
 /**
- * Rings, and keeps an Odon notification up, while any payment is waiting. The
- * only way to stop it is to clear the items in the app.
+ * Rings for a new payment until someone silences or clears it. After Silence it
+ * becomes an ordinary quiet notification; the payment stays on the list until
+ * it is cleared. The next new payment rings again.
  *
  * It rings for 30 seconds in every minute, on the alarm volume, so the phone's
  * silent switch does not mute it.
@@ -46,14 +46,17 @@ object ReceiptAlarm {
     fun sync(context: Context) {
         val app = context.applicationContext
         main.post {
-            if (ReceiptStore.get(app).pendingCount() == 0) {
-                stop(app)
+            val store = ReceiptStore.get(app)
+            val ringing = store.shouldRing()
+            if (!ringing) stopRinging(app)
+            if (store.shouldShow()) {
+                showNotification(app, ringing)
             } else {
-                showNotification(app)
-                if (!active) {
-                    active = true
-                    ring(app)
-                }
+                notifications(app).cancel(NOTIFICATION_ID)
+            }
+            if (ringing && !active) {
+                active = true
+                ring(app)
             }
         }
     }
@@ -137,20 +140,23 @@ object ReceiptAlarm {
         savedVolume = null
     }
 
-    private fun stop(app: Context) {
+    private fun notifications(app: Context) =
+        app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+    private fun stopRinging(app: Context) {
+        if (!active) return
         active = false
         ringer.removeCallbacksAndMessages(null)
         quiet(app)
         wakeLock?.let { if (it.isHeld) it.release() }
-        (app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(NOTIFICATION_ID)
     }
 
-    private fun showNotification(app: Context) {
-        val manager = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    private fun showNotification(app: Context, ringing: Boolean) {
+        val manager = notifications(app)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager.createNotificationChannel(
                 NotificationChannel(CHANNEL, "Payments to check", NotificationManager.IMPORTANCE_HIGH).apply {
-                    description = "Shown until each payment is cleared in the app"
+                    description = "Photos and documents received on WhatsApp"
                     setSound(null, null) // the alarm above makes the sound
                     enableVibration(false)
                 }
@@ -166,22 +172,26 @@ object ReceiptAlarm {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             flags
         )
-        // Android 14+ lets people swipe away even "ongoing" notifications.
-        val dismissed = PendingIntent.getBroadcast(app, 2, Intent(app, ReceiptDismissedReceiver::class.java), flags)
+        fun action(code: Int, name: String) = PendingIntent.getBroadcast(
+            app, code, Intent(app, ReceiptActionReceiver::class.java).setAction(name), flags
+        )
         val kind = if (latest.getString("type") == ReceiptClassifier.DOCUMENT) "document" else "photo"
         val notification = NotificationCompat.Builder(app, CHANNEL)
             .setSmallIcon(R.drawable.ic_receipt_alert)
             .setContentTitle(if (count == 1) "Payment to check" else "$count payments to check")
-            .setContentText("${latest.getString("sender")} sent a $kind. Open Odon and press Clear.")
+            .setContentText("${latest.getString("sender")} sent a $kind")
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-            .setOngoing(true)
+            .setOngoing(ringing)
+            .setOnlyAlertOnce(!ringing)
             .setAutoCancel(false)
             .setContentIntent(open)
-            .setDeleteIntent(dismissed)
+            .setDeleteIntent(action(2, ReceiptActionReceiver.DISMISSED))
+            .apply {
+                if (ringing) addAction(0, "Silence", action(3, ReceiptActionReceiver.SILENCE))
+            }
             .build()
-        notification.flags = notification.flags or Notification.FLAG_NO_CLEAR
         try {
             manager.notify(NOTIFICATION_ID, notification)
         } catch (e: SecurityException) {

@@ -30,6 +30,7 @@ class ReceiptState {
         batteryUnrestricted = m['batteryUnrestricted'] == true,
         includePersonal = m['includePersonal'] == true,
         capture = m['capture'] == true,
+        ringing = m['ringing'] == true,
         pending = _items(m['pending']),
         history = _items(m['history']),
         raw = _maps(m['raw']);
@@ -40,6 +41,7 @@ class ReceiptState {
   final bool batteryUnrestricted;
   final bool includePersonal;
   final bool capture;
+  final bool ringing;
 
   /// Both newest first.
   final List<ReceiptItem> pending;

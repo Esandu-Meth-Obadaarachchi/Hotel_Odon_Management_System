@@ -28,8 +28,8 @@ void listenForReceiptTaps(GlobalKey<NavigatorState> navigator) {
   });
 }
 
-/// Photos and documents received on WhatsApp Business. The phone keeps ringing
-/// until every item here is cleared.
+/// Photos and documents received on WhatsApp Business. Silence stops the ringing;
+/// an item stays here until it is cleared.
 class ReceiptsScreen extends StatefulWidget {
   const ReceiptsScreen({super.key});
 
@@ -119,6 +119,15 @@ class _ReceiptsScreenState extends State<ReceiptsScreen> {
               if (_error != null) InlineBanner(_error!, tone: BannerTone.danger),
               if (s != null) ...[
                 ..._setup(s),
+                if (s.ringing) ...[
+                  const SizedBox(height: 16),
+                  FilledButton.icon(
+                    onPressed: () => _do(() => ReceiptAlerts.run('silence')),
+                    icon: const Icon(Icons.notifications_off_outlined, size: 20),
+                    label: const Text('Silence'),
+                    style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+                  ),
+                ],
                 const SizedBox(height: 16),
                 if (s.pending.isEmpty)
                   SurfaceCard(
