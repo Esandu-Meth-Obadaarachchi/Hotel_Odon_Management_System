@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
@@ -28,7 +29,28 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        silenceIfTapped()
         if (takeOpenRequest()) channel?.invokeMethod("openReceipts", null)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        // Reopening from recent apps replays the old tap; it must not silence a
+        // payment that arrived since.
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) {
+            intent.removeExtra(ReceiptAlarm.EXTRA_OPEN)
+        }
+        super.onCreate(savedInstanceState)
+        silenceIfTapped()
+    }
+
+    /** Someone tapped the notification, so they have seen it: stop ringing. */
+    private fun silenceIfTapped() {
+        if (intent?.getBooleanExtra(ReceiptAlarm.EXTRA_OPEN, false) == true) silence()
+    }
+
+    private fun silence() {
+        ReceiptStore.get(this).silence()
+        ReceiptAlarm.sync(this)
     }
 
     /** True once per tap on the payment notification. */
@@ -58,6 +80,8 @@ class MainActivity : FlutterActivity() {
                         "batteryUnrestricted" to power.isIgnoringBatteryOptimizations(packageName),
                         "includePersonal" to store.includePersonal,
                         "capture" to DebugCapture.isOn(),
+                        "linked" to ReceiptSync.isLinked(this),
+                        "ringing" to store.shouldRing(),
                         "pending" to store.pendingJson(),
                         "history" to store.historyJson(),
                         "raw" to DebugCapture.json(),
@@ -68,12 +92,20 @@ class MainActivity : FlutterActivity() {
             "clear" -> {
                 store.clear(call.argument<String>("id"))
                 ReceiptAlarm.sync(this)
+                ReceiptSync.now(this)
                 result.success(null)
             }
+            "sync" -> { ReceiptSync.now(this); result.success(null) }
+            "link" -> {
+                ReceiptSync.link(this, call.argument<String>("key")!!, call.argument<String>("baseUrl")!!)
+                result.success(null)
+            }
+            "silence" -> { silence(); result.success(null) }
             "testAlert" -> {
                 val now = System.currentTimeMillis()
                 store.add("test-$now", "Test alert", ReceiptClassifier.PHOTO, now)
                 ReceiptAlarm.sync(this)
+                ReceiptSync.now(this)
                 result.success(null)
             }
             "setCapture" -> { DebugCapture.set(call.argument<Boolean>("on") == true); result.success(null) }

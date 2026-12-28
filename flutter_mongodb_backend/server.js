@@ -17,6 +17,7 @@ const {
   auditFields,
 } = require('./auth');
 const cache = require('./cache');
+const { mountReceipts } = require('./receipts');
 
 const app = express();
 const port = process.env.PORT || 3000;
@@ -91,6 +92,9 @@ async function isAllowed(email) {
 // Verifies the Firebase ID token when one is sent and attaches req.user.
 // Never blocks on a missing token — that is requireUser's job.
 app.use(makeAuthMiddleware({ isAllowed }));
+
+// Payments to check (WhatsApp receipts). Its own routes and collections only.
+mountReceipts(app, { isAllowed });
 
 console.log(
   `Auth: project=${PROJECT_ID || 'UNSET'} enforcement=${ENFORCE ? 'ON' : 'OFF (soft mode)'}`

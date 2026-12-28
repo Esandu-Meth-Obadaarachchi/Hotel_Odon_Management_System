@@ -1,11 +1,11 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:odon_booking/shared/widgets/odon_ui.dart';
 
 import 'receipt_alerts.dart';
+import 'receipt_center.dart';
 import 'receipt_debug_screen.dart';
+import 'web_push.dart';
 
 bool _receiptsOpen = false;
 
@@ -28,8 +28,8 @@ void listenForReceiptTaps(GlobalKey<NavigatorState> navigator) {
   });
 }
 
-/// Photos and documents received on WhatsApp Business. The phone keeps ringing
-/// until every item here is cleared.
+/// Photos and documents received on WhatsApp Business. Silence stops the ringing;
+/// an item stays here until it is cleared.
 class ReceiptsScreen extends StatefulWidget {
   const ReceiptsScreen({super.key});
 
@@ -38,32 +38,45 @@ class ReceiptsScreen extends StatefulWidget {
 }
 
 class _ReceiptsScreenState extends State<ReceiptsScreen> {
-  ReceiptState? _state;
-  String? _error;
-  Timer? _timer;
+  final _center = ReceiptCenter.instance;
+  String _push = 'unsupported';
+  String? _pushKey;
 
   @override
   void initState() {
     super.initState();
     _receiptsOpen = true;
-    _load();
-    _timer = Timer.periodic(const Duration(seconds: 2), (_) => _load());
+    _center.addListener(_changed);
+    _loadPush();
   }
 
   @override
   void dispose() {
     _receiptsOpen = false;
-    _timer?.cancel();
+    _center.removeListener(_changed);
     super.dispose();
   }
 
-  Future<void> _load() async {
+  void _changed() {
+    if (mounted) setState(() {});
+  }
+
+  /// The key is fetched before the tap: Safari only shows its permission
+  /// question straight after one.
+  Future<void> _loadPush() async {
+    _push = webPushStatus();
+    if (_push != 'off') return;
     try {
-      final state = await ReceiptAlerts.load();
-      if (mounted) setState(() { _state = state; _error = null; });
+      final key = await _center.pushKey();
+      if (mounted) setState(() => _pushKey = key);
     } catch (e) {
-      if (mounted) setState(() => _error = 'Could not read payment alerts: $e');
+      debugPrint('[receipts] push key: $e');
     }
+  }
+
+  Future<void> _turnOnPush() async {
+    await _do(() => _center.turnOnPush(_pushKey!));
+    if (mounted) setState(() => _push = webPushStatus());
   }
 
   Future<void> _do(Future<void> Function() action) async {
@@ -74,27 +87,30 @@ class _ReceiptsScreenState extends State<ReceiptsScreen> {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('That did not work: $e')));
       }
     }
-    await _load();
+    await _center.refresh();
   }
 
-  Future<void> _clearAll() async {
+  Future<void> _clearAll(List<ReceiptItem> items) async {
     final yes = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Clear all payments?'),
-        content: const Text('Only clear them once each one has been checked. The alarm will stop.'),
+        title: Text('Clear all ${items.length} payments?'),
+        content: const Text('Only clear them once each one has been dealt with.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Clear all')),
         ],
       ),
     );
-    if (yes == true) await _do(ReceiptAlerts.clear);
+    // Only the ones that were on screen: a payment arriving meanwhile stays.
+    if (yes == true) await _do(() => _center.clear(items));
   }
 
   @override
   Widget build(BuildContext context) {
-    final s = _state;
+    final s = _center.phone;
+    final pending = _center.pending;
+    final history = _center.history;
     return Scaffold(
       body: CustomScrollView(
         slivers: [
@@ -103,7 +119,7 @@ class _ReceiptsScreenState extends State<ReceiptsScreen> {
             subtitle: 'Photos and documents from WhatsApp Business',
             maxWidth: AppLayout.maxForm,
             actions: [
-              IconButton(
+              if (s != null) IconButton(
                 tooltip: 'Debug',
                 icon: const Icon(Icons.bug_report_outlined),
                 onPressed: () => Navigator.push(context,
@@ -116,28 +132,48 @@ class _ReceiptsScreenState extends State<ReceiptsScreen> {
             padding: AppLayout.sliverPadding(context,
                 maxWidth: AppLayout.maxForm, top: 8, bottom: 32),
             sliver: SliverList.list(children: [
-              if (_error != null) InlineBanner(_error!, tone: BannerTone.danger),
-              if (s != null) ...[
-                ..._setup(s),
+              if (!_center.loaded)
+                const Padding(padding: EdgeInsets.all(40), child: LoadingView())
+              else ...[
+                if (s != null) ..._setup(s),
+                if (_center.problem != null) ...[
+                  const SizedBox(height: 8),
+                  InlineBanner(_center.problem!, tone: BannerTone.warning),
+                ],
+                ..._pushSetup(),
+                if (s != null && s.ringing) ...[
+                  const SizedBox(height: 16),
+                  FilledButton.icon(
+                    onPressed: () => _do(() => ReceiptAlerts.run('silence')),
+                    icon: const Icon(Icons.notifications_off_outlined, size: 20),
+                    label: const Text('Silence'),
+                    style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+                  ),
+                ],
                 const SizedBox(height: 16),
-                if (s.pending.isEmpty)
+                if (pending.isEmpty)
                   SurfaceCard(
                     child: Text('Nothing waiting. New photos and documents appear here.',
                         style: AppText.callout),
                   )
                 else ...[
-                  for (final item in s.pending) ...[_pendingCard(item), const SizedBox(height: 10)],
-                  if (s.pending.length > 1)
-                    OutlinedButton(onPressed: _clearAll, child: const Text('Clear all')),
+                  for (final item in pending) ...[_pendingCard(item), const SizedBox(height: 10)],
+                  if (pending.length > 1)
+                    OutlinedButton(onPressed: () => _clearAll(pending), child: const Text('Clear all')),
                 ],
-                if (s.history.isNotEmpty) ...[
+                if (history.isNotEmpty) ...[
                   const SizedBox(height: 24),
                   const Eyebrow('Cleared'),
                   const SizedBox(height: 8),
                   SurfaceCard(
                     child: Column(children: [
-                      for (final item in s.history.take(30))
-                        InfoRow(item.sender, _when(item.clearedAt ?? item.time)),
+                      for (final item in history.take(30))
+                        InfoRow(
+                            item.sender,
+                            [
+                              _when(item.clearedAt ?? item.time),
+                              if (item.clearedBy.isNotEmpty) item.clearedBy,
+                            ].join(' · ')),
                     ]),
                   ),
                 ],
@@ -194,6 +230,30 @@ class _ReceiptsScreenState extends State<ReceiptsScreen> {
         ],
       ];
 
+  /// Browser notifications: the web app only.
+  List<Widget> _pushSetup() {
+    final banner = switch (_push) {
+      'needsInstall' => const InlineBanner(
+          'For notifications on iPhone: tap Share, then "Add to Home Screen". '
+          'Open Odon from that icon and come back here.',
+          tone: BannerTone.info,
+        ),
+      'off' when _pushKey != null => InlineBanner(
+          'Get a notification here when a payment arrives.',
+          tone: BannerTone.info,
+          actionLabel: 'Turn on',
+          onAction: _turnOnPush,
+        ),
+      'denied' => const InlineBanner(
+          'Notifications are blocked for this site. Allow them in the device or browser settings.',
+          tone: BannerTone.warning,
+        ),
+      'on' => const InlineBanner('Notifications are on for this device', tone: BannerTone.success),
+      _ => null,
+    };
+    return [if (banner != null) ...[const SizedBox(height: 8), banner]];
+  }
+
   Widget _pendingCard(ReceiptItem item) => SurfaceCard(
         child: Row(children: [
           IconWell(item.isDocument ? Icons.description_outlined : Icons.photo_outlined,
@@ -208,7 +268,7 @@ class _ReceiptsScreenState extends State<ReceiptsScreen> {
           ),
           const SizedBox(width: 8),
           FilledButton(
-            onPressed: () => _do(() => ReceiptAlerts.clear(item.id)),
+            onPressed: () => _do(() => _center.clear([item])),
             child: const Text('Clear'),
           ),
         ]),

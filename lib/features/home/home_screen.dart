@@ -13,8 +13,7 @@ import 'package:odon_booking/features/financials/calculate_profit_page.dart';
 import 'package:odon_booking/features/invoices/generate_invoice_screen.dart';
 import 'package:odon_booking/features/financials/expenses_screen.dart';
 import 'package:odon_booking/features/guests/guests_list_screen.dart';
-import 'package:odon_booking/features/receipts/receipt_alerts.dart';
-import 'package:odon_booking/features/receipts/receipts_screen.dart';
+import 'package:odon_booking/features/receipts/receipt_bell.dart';
 import 'package:odon_booking/features/settings/user_access_screen.dart';
 import 'package:odon_booking/features/auth/auth_gate.dart';
 import 'package:odon_booking/shared/widgets/odon_ui.dart';
@@ -431,6 +430,7 @@ class _HomeScreenState extends State<HomeScreen>
                 ],
               ),
             ),
+            const ReceiptBell(),
             _refreshBtn(),
             IconButton(
               tooltip: 'Sign out',
@@ -857,12 +857,7 @@ class _HomeScreenState extends State<HomeScreen>
   static final _userAccessAction = _QuickAction(
       'User access', Icons.admin_panel_settings_outlined, () => const UserAccessScreen());
 
-  /// Reads WhatsApp notifications, which only Android allows.
-  static final _receiptsAction = _QuickAction('Payments to check',
-      Icons.notifications_active_outlined, () => const ReceiptsScreen());
-
   List<_QuickAction> get _visibleMoreActions => [
-        if (ReceiptAlerts.supported) _receiptsAction,
         ..._moreActions,
         if (CurrentUser.current?.isAdmin == true) _userAccessAction,
       ];
