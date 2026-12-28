@@ -150,6 +150,47 @@ class ApiService {
     }
   }
 
+  // ── Payments to check ──────────────────────────────────────────────────────
+
+  /// {pending: [...], history: [...]}, or null when the server has no such
+  /// route yet.
+  Future<Map<String, dynamic>?> fetchReceipts() async {
+    final res = await _get(Uri.parse('$baseUrl/receipts'));
+    if (res.statusCode == 404) return null;
+    if (res.statusCode != 200) throw Exception(_messageOf(res, 'Could not load payments'));
+    return Map<String, dynamic>.from(jsonDecode(res.body) as Map);
+  }
+
+  Future<void> clearReceipts(List<String> ids) async {
+    final res = await _postJson('/receipts/clear', {'ids': ids});
+    if (res.statusCode != 200) throw Exception(_messageOf(res, 'Could not clear the payment'));
+  }
+
+  /// Links this phone's WhatsApp listener to the server. Returns its key.
+  Future<String> linkReceiptDevice() async {
+    final res = await _postJson('/receipts/devices', const {});
+    if (res.statusCode != 201) throw Exception(_messageOf(res, 'Could not link this phone'));
+    return (jsonDecode(res.body) as Map)['key'] as String;
+  }
+
+  Future<String> fetchPushKey() async {
+    final res = await _get(Uri.parse('$baseUrl/receipts/push-key'));
+    if (res.statusCode != 200) throw Exception(_messageOf(res, 'Notifications are not available'));
+    return (jsonDecode(res.body) as Map)['publicKey'] as String;
+  }
+
+  /// [subscription] is the JSON the browser gave us.
+  Future<void> savePushSubscription(String subscription) async {
+    final res = await _postJson('/receipts/push-subscriptions', jsonDecode(subscription));
+    if (res.statusCode != 201) throw Exception(_messageOf(res, 'Could not turn on notifications'));
+  }
+
+  Future<http.Response> _postJson(String path, Object? body) => _post(
+        Uri.parse('$baseUrl$path'),
+        headers: {'Content-Type': 'application/json; charset=UTF-8'},
+        body: jsonEncode(body),
+      );
+
   Future<List<Map<String, dynamic>>> fetchFutureBookings(DateTime fromDate) async {
     //final String baseUrl = await _getBaseUrl();
     final response = await _get(Uri.parse('$baseUrl/bookings?fromCheckIn=${fromDate.toIso8601String()}'));

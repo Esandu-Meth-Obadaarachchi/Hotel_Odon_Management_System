@@ -12,13 +12,15 @@ class ReceiptItem {
         time = DateTime.fromMillisecondsSinceEpoch(j['time'] as int),
         clearedAt = j['clearedAt'] == null
             ? null
-            : DateTime.fromMillisecondsSinceEpoch(j['clearedAt'] as int);
+            : DateTime.fromMillisecondsSinceEpoch(j['clearedAt'] as int),
+        clearedBy = j['clearedBy'] as String? ?? '';
 
   final String id;
   final String sender;
   final bool isDocument;
   final DateTime time;
   final DateTime? clearedAt;
+  final String clearedBy;
 }
 
 /// Everything the Android side reports, read in one call.
@@ -31,6 +33,7 @@ class ReceiptState {
         includePersonal = m['includePersonal'] == true,
         capture = m['capture'] == true,
         ringing = m['ringing'] == true,
+        linked = m['linked'] == true,
         pending = _items(m['pending']),
         history = _items(m['history']),
         raw = _maps(m['raw']);
@@ -42,6 +45,9 @@ class ReceiptState {
   final bool includePersonal;
   final bool capture;
   final bool ringing;
+
+  /// True once this phone shares its list with the server.
+  final bool linked;
 
   /// Both newest first.
   final List<ReceiptItem> pending;
@@ -68,6 +74,9 @@ class ReceiptAlerts {
 
   /// Clears one item, or every item when [id] is null.
   static Future<void> clear([String? id]) => channel.invokeMethod('clear', {'id': id});
+
+  static Future<void> link(String key, String baseUrl) =>
+      channel.invokeMethod('link', {'key': key, 'baseUrl': baseUrl});
 
   static Future<void> set(String method, bool on) => channel.invokeMethod(method, {'on': on});
 
