@@ -1,5 +1,6 @@
 package com.example.odon_booking
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -29,7 +30,7 @@ import androidx.core.app.NotificationCompat
 object ReceiptAlarm {
     const val EXTRA_OPEN = "openReceipts"
     private const val CHANNEL = "payments_to_check"
-    private const val NOTIFICATION_ID = 7001
+    const val NOTIFICATION_ID = 7001
     private const val RING_MS = 30_000L
     private const val PAUSE_MS = 30_000L
     private const val TAG = "ReceiptAlarm"
@@ -56,6 +57,7 @@ object ReceiptAlarm {
             }
             if (ringing && !active) {
                 active = true
+                ReceiptRingService.start(app)
                 ring(app)
             }
         }
@@ -148,10 +150,19 @@ object ReceiptAlarm {
         active = false
         ringer.removeCallbacksAndMessages(null)
         quiet(app)
+        ReceiptRingService.stop()
         wakeLock?.let { if (it.isHeld) it.release() }
     }
 
     private fun showNotification(app: Context, ringing: Boolean) {
+        try {
+            notifications(app).notify(NOTIFICATION_ID, notification(app, ringing))
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Notifications are not allowed", e)
+        }
+    }
+
+    fun notification(app: Context, ringing: Boolean): Notification {
         val manager = notifications(app)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager.createNotificationChannel(
@@ -164,7 +175,7 @@ object ReceiptAlarm {
         }
         val store = ReceiptStore.get(app)
         val count = store.pendingCount()
-        val latest = store.latestPending() ?: return
+        val latest = store.latestPending()
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         val open = PendingIntent.getActivity(
             app, 1,
@@ -175,11 +186,11 @@ object ReceiptAlarm {
         fun action(code: Int, name: String) = PendingIntent.getBroadcast(
             app, code, Intent(app, ReceiptActionReceiver::class.java).setAction(name), flags
         )
-        val kind = if (latest.getString("type") == ReceiptClassifier.DOCUMENT) "document" else "photo"
-        val notification = NotificationCompat.Builder(app, CHANNEL)
+        val kind = if (latest?.optString("type") == ReceiptClassifier.DOCUMENT) "document" else "photo"
+        return NotificationCompat.Builder(app, CHANNEL)
             .setSmallIcon(R.drawable.ic_receipt_alert)
-            .setContentTitle(if (count == 1) "Payment to check" else "$count payments to check")
-            .setContentText("${latest.getString("sender")} sent a $kind")
+            .setContentTitle(if (count <= 1) "Payment to check" else "$count payments to check")
+            .setContentText(latest?.let { "${it.getString("sender")} sent a $kind" })
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
@@ -192,10 +203,5 @@ object ReceiptAlarm {
                 if (ringing) addAction(0, "Silence", action(3, ReceiptActionReceiver.SILENCE))
             }
             .build()
-        try {
-            manager.notify(NOTIFICATION_ID, notification)
-        } catch (e: SecurityException) {
-            Log.w(TAG, "Notifications are not allowed", e)
-        }
     }
 }
