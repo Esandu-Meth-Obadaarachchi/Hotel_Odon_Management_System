@@ -41,6 +41,7 @@ class _ReceiptsScreenState extends State<ReceiptsScreen> {
   final _center = ReceiptCenter.instance;
   String _push = 'unsupported';
   String? _pushKey;
+  bool _askedAccess = false;
 
   @override
   void initState() {
@@ -188,14 +189,31 @@ class _ReceiptsScreenState extends State<ReceiptsScreen> {
   /// Whatever still stops the alert from working, most important first.
   List<Widget> _setup(ReceiptState s) => [
         if (!s.access) ...[
+          if (!s.isReader && s.linked) ...[
+            s.wakeable
+                ? const InlineBanner('This phone rings when the hotel phone finds a payment',
+                    tone: BannerTone.success)
+                : const InlineBanner(
+                    'This phone rings only while Odon is open. Ringing while it is closed '
+                    'still has to be set up on the server.',
+                    tone: BannerTone.warning,
+                  ),
+            const SizedBox(height: 8),
+          ],
           InlineBanner(
-            'Allow Odon to read notifications, so it can see WhatsApp photos and documents.',
-            tone: BannerTone.danger,
+            s.isReader
+                ? 'Allow Odon to read notifications, so it can see WhatsApp photos and documents.'
+                : 'Only for the phone with the hotel\'s WhatsApp Business: allow Odon to read '
+                    'notifications. Leave it off on other phones.',
+            tone: s.isReader ? BannerTone.danger : BannerTone.info,
             actionLabel: 'Allow',
-            onAction: () => _do(() => ReceiptAlerts.run('openAccessSettings')),
+            onAction: () {
+              setState(() => _askedAccess = true);
+              _do(() => ReceiptAlerts.run('openAccessSettings'));
+            },
           ),
-          const SizedBox(height: 8),
-          InlineBanner(
+          if (s.isReader || _askedAccess) const SizedBox(height: 8),
+          if (s.isReader || _askedAccess) InlineBanner(
             'Is the switch greyed out (Android 13 or newer)? Open App info, tap the three dots, '
             'then "Allow restricted settings".',
             tone: BannerTone.info,

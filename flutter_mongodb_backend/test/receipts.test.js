@@ -11,6 +11,16 @@ let mongo, server, base;
 const allowed = new Set(['staff@example.com']);
 const pushes = [];
 let pushError = null;
+const woken = [];
+const deadTokens = new Set();
+const phones = {
+  enabled: () => true,
+  send: async (token, data, { urgent }) => {
+    if (deadTokens.has(token)) return false;
+    woken.push({ token, urgent, ...data });
+    return true;
+  },
+};
 
 test.before(async () => {
   mongo = await MongoMemoryServer.create();
@@ -24,6 +34,7 @@ test.before(async () => {
   });
   mountReceipts(app, {
     isAllowed: async (email) => allowed.has(email),
+    phones,
     sendPush: async (sub, payload) => {
       if (pushError) throw pushError;
       pushes.push(JSON.parse(payload));
@@ -108,4 +119,45 @@ test('a dead push subscription is dropped and malformed items are ignored', asyn
   pushError = null;
   assert.strictEqual(res.body.received.length, 1);
   assert.strictEqual(await mongoose.models.PushSubscription.countDocuments(), 0);
+});
+
+test('a new payment wakes every other phone once, and a clear tells them to stop', async () => {
+  const [hotel, second, third] = [await link(), await link(), await link()];
+  const sync = (phone, pushToken, items = []) => call('POST', '/receipts/sync', phone, { items, pushToken });
+  await sync(hotel, 'T-hotel'); await sync(second, 'T-2'); await sync(third, 'T-3');
+  woken.length = 0;
+  const a = item({ sender: 'Ring', type: 'document' });
+  await sync(hotel, 'T-hotel', [a]);
+  await sync(hotel, 'T-hotel', [a]);
+  await settle();
+  assert.deepStrictEqual(woken.map((w) => w.token).sort(), ['T-2', 'T-3']);
+  assert.deepStrictEqual(woken[0], {
+    token: woken[0].token, urgent: true, kind: 'new', id: a.id, sender: 'Ring', type: 'document', time: String(a.time),
+  });
+
+  woken.length = 0;
+  await sync(second, 'T-2', [{ ...a, cleared: true }]);
+  await settle();
+  assert.deepStrictEqual(woken.map((w) => [w.token, w.kind]).sort(), [['T-3', 'cleared'], ['T-hotel', 'cleared']]);
+
+  const b = item();
+  deadTokens.add('T-3');
+  await sync(hotel, 'T-hotel', [b]);
+  await settle();
+  woken.length = 0;
+  deadTokens.clear();
+  await call('POST', '/receipts/clear', staff, { ids: [b.id, 'nonsense'] });
+  await settle();
+  assert.deepStrictEqual(woken.map((w) => [w.token, w.id]).sort(), [['T-2', b.id], ['T-hotel', b.id]]);
+});
+
+test('a phone that asks learns what is waiting and whether it is recent', async () => {
+  const [hotel, second] = [await link(), await link()];
+  const [fresh, old] = [item(), item()];
+  await call('POST', '/receipts/sync', hotel, { items: [fresh, old] });
+  await mongoose.models.Receipt.updateOne({ id: old.id }, { $set: { createdAt: new Date(Date.now() - 3600e3) } });
+  const reply = (await call('POST', '/receipts/sync', second, { items: [] })).body;
+  assert.strictEqual(reply.pending.find((i) => i.id === fresh.id).fresh, true);
+  assert.strictEqual(reply.pending.find((i) => i.id === old.id).fresh, false);
+  assert.strictEqual(reply.wakes, false); // it has not sent a token
 });

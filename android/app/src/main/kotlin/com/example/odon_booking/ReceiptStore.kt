@@ -1,6 +1,7 @@
 package com.example.odon_booking
 
 import android.content.Context
+import android.content.SharedPreferences
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -11,17 +12,20 @@ import java.util.UUID
  * the message text. Kept in the no-backup folder so guest names are not copied
  * to a Google account.
  */
-class ReceiptStore private constructor(context: Context) {
-    private val file = File(context.noBackupFilesDir, "receipts.json")
-    private val prefs = context.getSharedPreferences("receipt_settings", Context.MODE_PRIVATE)
+class ReceiptStore internal constructor(private val file: File, private val prefs: SharedPreferences?) {
     private var pending = JSONArray()
     private var history = JSONArray()
     private var seen = JSONArray()
 
     /** Also read ordinary WhatsApp, so the feature can be tried without Business. */
     var includePersonal: Boolean
-        get() = prefs.getBoolean("includePersonal", false)
-        set(value) = prefs.edit().putBoolean("includePersonal", value).apply()
+        get() = prefs?.getBoolean("includePersonal", false) == true
+        set(value) { prefs?.edit()?.putBoolean("includePersonal", value)?.apply() }
+
+    /** True once this phone has been set up to read WhatsApp. */
+    var isReader: Boolean
+        get() = prefs?.getBoolean("isReader", false) == true
+        set(value) { prefs?.edit()?.putBoolean("isReader", value)?.apply() }
 
     init {
         try {
@@ -41,17 +45,49 @@ class ReceiptStore private constructor(context: Context) {
     /** Adds an item unless this message was already handled. True when added. */
     @Synchronized
     fun add(key: String, sender: String, type: String, time: Long): Boolean {
+        if (!remember(key)) return false
+        put(UUID.randomUUID().toString(), sender, type, time)
+        return true
+    }
+
+    /** Adds a payment another phone found, under the server's id. Once only. */
+    @Synchronized
+    fun addFromServer(id: String, sender: String, type: String, time: Long): Boolean {
+        if (has(pending, id) || has(history, id) || !remember(id)) return false
+        put(id, sender, type, time)
+        return true
+    }
+
+    /**
+     * Someone cleared [id] on another device. Remembered even when unknown, in
+     * case the message about the new payment arrives after this one.
+     */
+    @Synchronized
+    fun clearedOnServer(id: String): Boolean {
+        val isNew = remember(id)
+        val changed = applySync(emptySet(), setOf(id))
+        if (isNew && !changed) save()
+        return changed
+    }
+
+    private fun has(list: JSONArray, id: String) =
+        (0 until list.length()).any { list.getJSONObject(it).getString("id") == id }
+
+    private fun remember(key: String): Boolean {
         for (i in 0 until seen.length()) if (seen.getString(i) == key) return false
         seen = last(seen.put(key), 500)
+        return true
+    }
+
+    private fun put(id: String, sender: String, type: String, time: Long) {
         pending.put(
             JSONObject()
-                .put("id", UUID.randomUUID().toString())
+                .put("id", id)
                 .put("sender", sender)
                 .put("type", type)
                 .put("time", time)
         )
         save()
-        return true
     }
 
     /** Moves one item, or all of them when [id] is null, to the history. */
@@ -159,8 +195,14 @@ class ReceiptStore private constructor(context: Context) {
 
     companion object {
         @Volatile private var instance: ReceiptStore? = null
+
+        private fun create(app: Context) = ReceiptStore(
+            File(app.noBackupFilesDir, "receipts.json"),
+            app.getSharedPreferences("receipt_settings", Context.MODE_PRIVATE)
+        )
+
         fun get(context: Context): ReceiptStore = instance ?: synchronized(this) {
-            instance ?: ReceiptStore(context.applicationContext).also { instance = it }
+            instance ?: create(context.applicationContext).also { instance = it }
         }
     }
 }

@@ -40,3 +40,23 @@ A: The phone keeps its own copy, so the alarm and Clear still work. It remembers
 
 **Q: Why can the iPhone not ring like the Android phone?**
 A: Apple only lets websites show a normal notification, and only when the site was added to the Home Screen. A loud, repeating alarm needs a native app with special permission.
+
+## Phase 4: Ring every Android phone
+
+**Decision 1: The server wakes the other phones with Firebase Cloud Messaging (FCM).**
+Android stops normal apps from checking the internet in the background. FCM is free, and one high-priority message wakes the phone even when Odon is closed. Only sender, type and time are sent.
+Rejected: each phone asking the server every few seconds. It drains the battery, and Android stops it when the app is closed.
+
+**Decision 2: Ring inside a foreground service.**
+After the message is handled, Android may freeze the app and cut the sound. A foreground service tells Android "the user can hear this, keep it running". It stops as soon as the ringing stops.
+
+**Decision 3: Silence is for one phone, Clear is for all.**
+Silence means "I have seen it", and another person may not have. Clear means "it is dealt with", so every phone stops.
+
+### Interview questions
+
+**Q: Messages can arrive late, twice or in the wrong order. What do you do?**
+A: Each payment has one ID, and the phone remembers the IDs it has handled. A repeat does nothing. If the "cleared" message comes first, the ID is remembered, so the late "new payment" message does not ring.
+
+**Q: What if a message never arrives?**
+A: When Odon is open, the phone also asks the server what is waiting. It rings only for payments recorded in the last 10 minutes, so opening the app does not ring for old ones.

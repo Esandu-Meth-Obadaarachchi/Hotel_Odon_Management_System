@@ -68,6 +68,7 @@ class MainActivity : FlutterActivity() {
         when (call.method) {
             "getState" -> {
                 val access = hasAccess()
+                if (access && !store.isReader) store.isReader = true
                 if (access && !ReceiptListenerService.connected && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                     NotificationListenerService.requestRebind(ComponentName(this, ReceiptListenerService::class.java))
                 }
@@ -75,6 +76,8 @@ class MainActivity : FlutterActivity() {
                 result.success(
                     mapOf(
                         "access" to access,
+                        "isReader" to store.isReader,
+                        "wakeable" to ReceiptSync.isWakeable(this),
                         "running" to (access && ReceiptListenerService.connected),
                         "notifications" to NotificationManagerCompat.from(this).areNotificationsEnabled(),
                         "batteryUnrestricted" to power.isIgnoringBatteryOptimizations(packageName),
@@ -95,7 +98,7 @@ class MainActivity : FlutterActivity() {
                 ReceiptSync.now(this)
                 result.success(null)
             }
-            "sync" -> { ReceiptSync.now(this); result.success(null) }
+            "sync" -> { ReceiptSync.now(this, ask = true); result.success(null) }
             "link" -> {
                 ReceiptSync.link(this, call.argument<String>("key")!!, call.argument<String>("baseUrl")!!)
                 result.success(null)
