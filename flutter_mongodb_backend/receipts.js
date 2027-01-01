@@ -12,15 +12,22 @@
  *    closed, when no Firebase sign-in is at hand. The key only reaches
  *    /receipts/sync, and stops working if its owner loses access.
  *
+ * A new payment wakes every other linked Android phone (fcm.js), so they ring
+ * too; a clear tells them to stop.
+ *
  * Web push needs no setup: the key pair is made once and kept in the database.
  */
 
 const crypto = require('crypto');
 const webpush = require('web-push');
 const mongoose = require('mongoose');
+const fcm = require('./fcm');
 
 const CLEARED_DAYS = 90;
 const MAX_ITEMS = 200;
+// A phone that learns of a payment by asking rings only if it is this recent, so
+// opening the app does not ring for an old backlog.
+const FRESH_MS = 10 * 60 * 1000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const receiptSchema = new mongoose.Schema({
@@ -28,6 +35,7 @@ const receiptSchema = new mongoose.Schema({
   sender: String,
   type: { type: String, enum: ['photo', 'document'] },
   time: Date,
+  createdAt: { type: Date, default: Date.now },
   clearedAt: { type: Date, default: null },
   clearedBy: { type: String, default: null },
   clearedByName: { type: String, default: '' },
@@ -42,6 +50,8 @@ const Receipt = mongoose.model('Receipt', receiptSchema);
 const ReceiptDevice = mongoose.model('ReceiptDevice', new mongoose.Schema({
   keyHash: { type: String, required: true, unique: true },
   email: { type: String, required: true },
+  name: { type: String, default: '' },
+  pushToken: { type: String, default: null },
   createdAt: { type: Date, default: Date.now },
 }));
 
@@ -104,10 +114,10 @@ function cleanItems(list) {
 }
 
 /**
- * Adds the routes. [isAllowed] is the live staff list; [sendPush] is replaced
- * in tests.
+ * Adds the routes. [isAllowed] is the live staff list; [sendPush] and [phones]
+ * are replaced in tests.
  */
-function mountReceipts(app, { isAllowed, sendPush = webpush.sendNotification }) {
+function mountReceipts(app, { isAllowed, sendPush = webpush.sendNotification, phones = fcm }) {
   function requireSignedIn(req, res, next) {
     if (!req.user) return res.status(401).json({ message: 'Sign-in required' });
     next();
@@ -165,34 +175,84 @@ function mountReceipts(app, { isAllowed, sendPush = webpush.sendNotification }) 
     }));
   }
 
-  // Links the hotel phone. The key is shown once; only its hash is stored.
+  /** Tells every linked phone except [exceptId]. */
+  async function wakePhones(messages, { exceptId, urgent }) {
+    if (!phones.enabled() || !messages.length) return;
+    const devices = await ReceiptDevice.find({ pushToken: { $ne: null }, _id: { $ne: exceptId } }).lean();
+    await Promise.all(devices.map(async (d) => {
+      if (!(await isAllowed(d.email))) return;
+      for (const data of messages) {
+        try {
+          if (await phones.send(d.pushToken, data, { urgent }) === false) {
+            await ReceiptDevice.updateOne({ _id: d._id, pushToken: d.pushToken }, { $set: { pushToken: null } });
+            return;
+          }
+        } catch (err) {
+          console.error('[receipts] phone push failed:', err.message);
+        }
+      }
+    }));
+  }
+
+  const background = (job) => job.catch((e) => console.error('[receipts] push:', e.message));
+  const tellCleared = (ids, exceptId) => background(wakePhones(
+    ids.map((id) => ({ kind: 'cleared', id })), { exceptId, urgent: false }
+  ));
+
+  /** Remembers where to reach this phone. One token belongs to one device. */
+  async function saveToken(device, token) {
+    if (typeof token !== 'string' || !token || token.length > 4096 || token === device.pushToken) return;
+    await ReceiptDevice.updateMany({ pushToken: token }, { $set: { pushToken: null } });
+    await ReceiptDevice.updateOne({ _id: device._id }, { $set: { pushToken: token } });
+    device.pushToken = token;
+  }
+
+  // Links an Android phone. The key is shown once; only its hash is stored.
   app.post('/receipts/devices', requireSignedIn, route(async (req, res) => {
     const key = crypto.randomBytes(32).toString('hex');
-    await ReceiptDevice.create({ keyHash: hash(key), email: req.user.email });
+    await ReceiptDevice.create({ keyHash: hash(key), email: req.user.email, name: req.user.name });
     res.status(201).json({ key });
   }));
 
-  // The phone sends what it has; the reply says what was cleared elsewhere.
+  // The phone sends what it has; the reply says what was cleared elsewhere and
+  // what else is waiting.
   app.post('/receipts/sync', requireDevice, route(async (req, res) => {
+    await saveToken(req.device, req.body && req.body.pushToken);
     const items = cleanItems(req.body && req.body.items);
     const added = [];
+    const clearedNow = [];
     for (const { cleared, ...item } of items) {
-      const done = cleared ? { clearedAt: new Date(), clearedBy: req.device.email } : {};
+      const done = cleared ? { clearedAt: new Date(), clearedBy: req.device.email, clearedByName: req.device.name || '' } : {};
       const result = await Receipt.updateOne(
         { id: item.id }, { $setOnInsert: { ...item, ...done } }, { upsert: true }
       );
       if (result.upsertedCount && !cleared) added.push(item);
       if (!result.upsertedCount && cleared) {
-        await Receipt.updateOne({ id: item.id, clearedAt: null }, { $set: done });
+        const change = await Receipt.updateOne({ id: item.id, clearedAt: null }, { $set: done });
+        if (change.modifiedCount) clearedNow.push(item.id);
       }
     }
     const clearedElsewhere = await Receipt.find({
       id: { $in: items.filter((i) => !i.cleared).map((i) => i.id) },
       clearedAt: { $ne: null },
     }).distinct('id');
-    res.json({ received: items.map((i) => i.id), cleared: clearedElsewhere });
+    const waiting = await Receipt.find({ clearedAt: null }).sort({ time: -1 }).limit(MAX_ITEMS).lean();
+    res.json({
+      received: items.map((i) => i.id),
+      cleared: clearedElsewhere,
+      pending: waiting.map((w) => ({
+        ...toClient(w), fresh: Boolean(w.createdAt) && Date.now() - w.createdAt.getTime() < FRESH_MS,
+      })),
+      wakes: phones.enabled() && Boolean(req.device.pushToken),
+    });
     // After the reply, so a slow push service cannot hold up the phone.
-    if (added.length) notifyAll(added).catch((e) => console.error('[receipts] push:', e.message));
+    if (added.length) {
+      background(notifyAll(added));
+      background(wakePhones(added.map((i) => ({
+        kind: 'new', id: i.id, sender: i.sender, type: i.type, time: String(i.time.getTime()),
+      })), { exceptId: req.device._id, urgent: true }));
+    }
+    if (clearedNow.length) tellCleared(clearedNow, req.device._id);
   }));
 
   app.get('/receipts', requireSignedIn, route(async (req, res) => {
@@ -206,11 +266,13 @@ function mountReceipts(app, { isAllowed, sendPush = webpush.sendNotification }) 
   app.post('/receipts/clear', requireSignedIn, route(async (req, res) => {
     const ids = Array.isArray(req.body && req.body.ids)
       ? req.body.ids.filter((i) => typeof i === 'string').slice(0, MAX_ITEMS) : [];
+    const waiting = await Receipt.find({ id: { $in: ids }, clearedAt: null }).distinct('id');
     const result = await Receipt.updateMany(
       { id: { $in: ids }, clearedAt: null },
       { $set: { clearedAt: new Date(), clearedBy: req.user.email, clearedByName: req.user.name } }
     );
     res.json({ cleared: result.modifiedCount });
+    tellCleared(waiting);
   }));
 
   app.get('/receipts/push-key', requireSignedIn, route(async (req, res) => {
