@@ -58,4 +58,22 @@ void main() {
     expect(later.pending.map((i) => i.id), ['other', 'p']);
     expect(calls, contains('link'));
   });
+
+  testWidgets('a phone that does not read WhatsApp links itself so it can ring', (tester) async {
+    final calls = <String>[];
+    var linked = false;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(ReceiptAlerts.channel, (call) async {
+      calls.add(call.method);
+      if (call.method == 'link') linked = true;
+      if (call.method != 'getState') return null;
+      return {'access': false, 'linked': linked, 'pending': '[]', 'history': '[]', 'raw': '[]'};
+    });
+    final api = _FakeApi()..receipts = {'pending': [], 'history': []};
+    await ReceiptCenter(api: api).refresh();
+    expect(calls, contains('link'));
+    calls.clear();
+    await ReceiptCenter(api: api).refresh();
+    expect(calls, contains('sync')); // asks the server for anything it missed
+    expect(calls, isNot(contains('link')));
+  });
 }

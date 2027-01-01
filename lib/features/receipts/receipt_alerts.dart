@@ -27,6 +27,8 @@ class ReceiptItem {
 class ReceiptState {
   ReceiptState.fromMap(Map<String, dynamic> m)
       : access = m['access'] == true,
+        isReader = m['isReader'] == true,
+        wakeable = m['wakeable'] == true,
         running = m['running'] == true,
         notifications = m['notifications'] == true,
         batteryUnrestricted = m['batteryUnrestricted'] == true,
@@ -39,6 +41,13 @@ class ReceiptState {
         raw = _maps(m['raw']);
 
   final bool access;
+
+  /// True once this phone has been set up to read WhatsApp. The other phones
+  /// ring for what it finds.
+  final bool isReader;
+
+  /// True when the server can ring this phone while Odon is closed.
+  final bool wakeable;
   final bool running;
   final bool notifications;
   final bool batteryUnrestricted;

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Starts Firebase before Flutter does, so a message can ring the phone while
+     Odon is closed. Must match DefaultFirebaseOptions.android in
+     lib/firebase_options.dart. These values identify the app; they are not secret. -->
+<resources>
+    <string name="google_app_id" translatable="false">1:54906570613:android:931e7ed941c279a8d6b53c</string>
+    <string name="google_api_key" translatable="false">AIzaSyAAVF6lTXH_uZnIYpjqkFDBpdoulmge34Y</string>
+    <string name="gcm_defaultSenderId" translatable="false">54906570613</string>
+    <string name="project_id" translatable="false">odon-dashboard-fin</string>
+    <string name="google_storage_bucket" translatable="false">odon-dashboard-fin.firebasestorage.app</string>
+</resources>
