@@ -8,7 +8,7 @@ import 'web_push.dart';
 
 /// The one list of payments to check, behind both the bell and the screen.
 ///
-/// On the hotel phone it joins what the phone detected with what the server
+/// On an Android phone it joins what the phone knows with what the server
 /// holds, so it still works offline. Everywhere else it is the server's list.
 /// It refreshes only while something on screen is listening.
 class ReceiptCenter extends ChangeNotifier with WidgetsBindingObserver {
@@ -127,8 +127,8 @@ class ReceiptCenter extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _link() async {
     final phone = this.phone;
-    // Only the phone that reads WhatsApp has anything to send.
-    if (phone == null || !phone.access) return;
+    // Every Android phone: one reads WhatsApp, the others ring for what it finds.
+    if (phone == null) return;
     if (!phone.linked) {
       await ReceiptAlerts.link(await _api.linkReceiptDevice(), _api.baseUrl);
     } else {
